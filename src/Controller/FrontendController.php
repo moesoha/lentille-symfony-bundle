@@ -6,7 +6,9 @@ use Lentille\SymfonyBundle\Frontend\FrontendConfig;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Attribute\AsController;
 
+#[AsController]
 class FrontendController {
 	public function configWithinInstanceAction(string $instance, FrontendConfig $config, Request $request): Response {
 		[$_v, $_a, $data] = $config->getConfig($instance, $request->getLocale());
