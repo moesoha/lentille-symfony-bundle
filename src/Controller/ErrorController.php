@@ -35,7 +35,8 @@ class ErrorController {
 	) { }
 
 	public function __invoke(RequestStack $requestStack): Response {
-		[$request, $errorRequest] = [$requestStack->getMainRequest(), $requestStack->getCurrentRequest()];
+		$errorRequest = $requestStack->getCurrentRequest();
+		$request = $requestStack->getParentRequest() ?? $errorRequest;
 		$exception = $errorRequest->attributes->get('exception');
 		if(!$exception instanceof \Throwable) {
 			throw new \InvalidArgumentException('No exception in Request');
@@ -74,12 +75,14 @@ class ErrorController {
 				$data['errorTrace'] .= "\n\n========== ".$exex::class." ==========\n";
 				$data['errorTrace'] .= $exex->getTraceAsString();
 			}
+			$data['errorTrace'] = mb_scrub($data['errorTrace'], 'utf-8');
 		}
 
 		if($exception instanceof \Exception) {
 			$this->exceptionMessageHandler($exception, $data);
 		}
 
+		$data['errorMessage'] = mb_scrub($data['errorMessage'], 'utf-8');
 		return $useJson
 			? new JsonResponse($data, $data['errorCode'], $responseHeaders)
 			: $this->render($data, $data['errorCode'], $responseHeaders)
@@ -152,30 +155,39 @@ class ErrorController {
 	}
 
 	private function shouldReturnJson(Request $request): bool {
-		if($this->renderer?->isContentRequest($request)) return false;
+		if(!$this->renderer) return true;
+		if($this->renderer->isContentRequest($request)) return false;
 		if(
 			($request->getRequestFormat() === 'json') ||
 			($request->getContentTypeFormat() === 'json') ||
 			(($request->getAcceptableContentTypes()[0] ?? '') === 'application/json')
 		) return true;
 
-		if(
-			!empty($actionPath = $request->attributes->get('_controller')) &&
-			!empty($actionSegments = explode('::', $actionPath) ?? null)
-		) {
-			try {
-				$controller = new \ReflectionClass($actionSegments[0]);
-				if(!empty($controller->getAttributes(Api::class))) {
-					return true;
-				}
-				if(isset($actionSegments[1])) {
-					$action = $controller->getMethod($actionSegments[1]);
-					if(!empty($action->getAttributes(Api::class))) {
-						return true;
-					}
-				}
-			} catch(\ReflectionException) {
-			}
+		return $this->isApiController($request->attributes->get('_controller'));
+	}
+
+	private function isApiController(mixed $controller): bool {
+		if(is_string($controller)) {
+			$controller = explode('::', $controller, 2);
+		} else if(is_object($controller) && !($controller instanceof \Closure)) {
+			$controller = [$controller];
+		}
+		if(!is_array($controller)) return false;
+
+		[$class, $method] = [$controller[0] ?? null, $controller[1] ?? '__invoke'];
+		if((!is_string($class) && !is_object($class)) || !is_string($method)) return false;
+
+		try {
+			$reflection = new \ReflectionClass($class);
+		} catch(\ReflectionException) {
+			return false;
+		}
+
+		if($reflection->getAttributes(Api::class)) {
+			return true;
+		}
+		if(($reflection->hasMethod($method) && $reflection->getMethod($method)->getAttributes(Api::class))) {
+			return true;
 		}
 		return false;
 	}
